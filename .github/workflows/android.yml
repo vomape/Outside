@@ -52,6 +52,7 @@ jobs:
         run: |
           unzip -q OUTSIDE_Drive_Lab_0.0.1.zip
           test -f OUTSIDE_0.0.1/project.godot
+          sed -i '/^\[rendering\]$/a textures/vram_compression/import_etc2_astc=true' OUTSIDE_0.0.1/project.godot
           mkdir -p "$GITHUB_WORKSPACE/dist"
       - name: Import and check scripts
         run: |
@@ -66,7 +67,7 @@ jobs:
       - name: Export signed test APK
         run: |
           set -euo pipefail
-          godot --headless --path OUTSIDE_0.0.1 --export-debug "Android (debug setup)" "$GITHUB_WORKSPACE/dist/OUTSIDE-0.0.1.apk" 2>&1 | tee /tmp/export.log
+          godot --verbose --headless --path OUTSIDE_0.0.1 --export-debug "Android (debug setup)" "$GITHUB_WORKSPACE/dist/OUTSIDE-0.0.1.apk" 2>&1 | tee /tmp/export.log
           test -s dist/OUTSIDE-0.0.1.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/OUTSIDE-0.0.1.apk
       - uses: actions/upload-artifact@v4
