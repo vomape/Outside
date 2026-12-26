@@ -1,0 +1,78 @@
+name: OUTSIDE Android APK
+on:
+  push:
+    paths:
+      - 'OUTSIDE_Drive_Lab_0.0.1.zip'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android tools
+        run: sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
+      - name: Install Godot 4.3 and export templates
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.3-stable
+          curl -fL --retry 3 "$base/Godot_v4.3-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          curl -fL --retry 3 "$base/Godot_v4.3-stable_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv /tmp/godot-templates/templates "$HOME/.local/share/godot/export_templates/4.3.stable"
+          mkdir -p "$HOME/.config/godot" "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+      - name: Unpack project
+        run: |
+          unzip -q OUTSIDE_Drive_Lab_0.0.1.zip
+          test -f OUTSIDE_0.0.1/project.godot
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+      - name: Import and check scripts
+        run: |
+          set -euo pipefail
+          godot --headless --path OUTSIDE_0.0.1 --editor --import 2>&1 | tee /tmp/import.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/import.log; then exit 1; fi
+      - name: Runtime smoke test
+        run: |
+          set -euo pipefail
+          timeout 90s godot --headless --path OUTSIDE_0.0.1 --script res://tests/runtime_smoke.gd 2>&1 | tee /tmp/smoke.log
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' /tmp/smoke.log; then exit 1; fi
+      - name: Export signed test APK
+        run: |
+          set -euo pipefail
+          godot --headless --path OUTSIDE_0.0.1 --export-debug "Android (debug setup)" "$GITHUB_WORKSPACE/dist/OUTSIDE-0.0.1.apk" 2>&1 | tee /tmp/export.log
+          test -s dist/OUTSIDE-0.0.1.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/OUTSIDE-0.0.1.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OUTSIDE-APK
+          path: dist/OUTSIDE-0.0.1.apk
+          if-no-files-found: error
+      - name: Publish direct download as test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-test-${GITHUB_RUN_ID}"
+          gh release create "$tag" dist/OUTSIDE-0.0.1.apk --target "$GITHUB_SHA" --prerelease --title "OUTSIDE Android test build 0.0.1" --notes "Technical prototype, debug signature, not a Google Play release. Device performance and graphics not verified."
